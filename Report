@@ -1,0 +1,57 @@
+# Wireshark Traffic Analysis Report
+
+## 1. Capture Summary
+| Item | Value |
+|------|-------|
+| Tool | Wireshark on Kali Linux (VirtualBox, NAT) |
+| Interface | eth0 |
+| Capture file | `task5_capture.pcap` |
+| Local (VM) IP | [VM-IP] |
+| DNS server / gateway | [DNS-SERVER-IP] |
+| Total packets | _(see Wireshark status bar)_ |
+| Duration | about 1 minute |
+
+Traffic was generated with `ping`, `nslookup` and `curl` (one HTTP and one HTTPS request).
+
+## 2. Protocols Identified
+
+| Protocol | Source -> Destination | Port | Observation |
+|----------|----------------------|------|-------------|
+| DNS | [VM-IP] -> [DNS-SERVER-IP] | UDP 53 | Standard queries (A, AAAA and PTR) and responses |
+| ICMP | [VM-IP] <-> [GOOGLE-IP] | none | Echo request and reply from `ping google.com` |
+| TCP | [VM-IP] <-> [HTTP-SERVER-IP] | 54574 -> 80 | SYN, SYN-ACK, ACK handshake, data transfer, then FIN |
+| HTTP | [VM-IP] -> [HTTP-SERVER-IP] | 80 | `GET / HTTP/1.1` (frame 30) and `HTTP/1.1 200 OK` (frame 40) |
+| TLS 1.3 | [VM-IP] <-> [HTTPS-SERVER-IP] | 60994 -> 443 | Client Hello (SNI=example.com), Server Hello, then encrypted Application Data |
+
+## 3. Detailed Findings
+
+### DNS (`dns`)
+- The VM sent queries from a random UDP source port (for example 57667) to the DNS server at **[DNS-SERVER-IP]** on **port 53**.
+- Each lookup produced a query and a response. Queries seen include `google.com` (frame 1), `github.com`, `neverssl.com` and `example.com`.
+- Both **A** (IPv4) and **AAAA** (IPv6) records were requested, and a **PTR** (reverse lookup) query appeared after the ping.
+- DNS ran before every connection, because the names had to be resolved to IP addresses first.
+
+### ICMP (`icmp`)
+- `ping -c 5 google.com` produced 5 echo requests and 5 echo replies with **[GOOGLE-IP]**.
+- The terminal reported 0% packet loss and an average round-trip time of about 12 ms.
+- ICMP works at the network layer and has no port numbers.
+
+### TCP (`tcp`)
+- **Three-way handshake** to the HTTP server: SYN (frame 27), SYN-ACK (frame 28), ACK (frame 29).
+- The HTTP connection closed with a **FIN** packet (frame 42).
+- **Three-way handshake** to the HTTPS server: SYN (frame 50), SYN-ACK (frame 51), ACK (frame 52) on port 443.
+- A couple of IPv6 connection attempts (frames 25 and 48) were rejected with **RST, ACK**. The system then fell back to IPv4, which succeeded.
+
+### HTTP (`http`)
+- Frame 30: `GET / HTTP/1.1` from [VM-IP] (port 54574) to [HTTP-SERVER-IP] (port 80).
+- Frame 40: `HTTP/1.1 200 OK` with `text/html` content, 1031 bytes.
+- HTTP is **unencrypted**, so the request, headers and page content were readable in Wireshark. This is why sensitive data should never be sent over plain HTTP.
+
+### TLS (`tls`)
+- Frame 53: **Client Hello** with SNI = `example.com`, sent to [HTTPS-SERVER-IP] on port **443** (TLS 1.3).
+- Frame 56: **Server Hello** with Change Cipher Spec from the server.
+- Frame 64 onward: **Change Cipher Spec** and encrypted **Application Data**.
+- The page content was **not readable**, which shows that TLS protects the data. Only metadata such as the IP addresses, ports and server name (SNI) was visible.
+
+## 4. Conclusion
+The capture identified five protocols (DNS, ICMP, TCP, HTTP and TLS) and showed how a normal web request works: DNS resolves the name, TCP sets up the connection, and then HTTP or TLS carries the data. It also showed that HTTP exposes its content in plain text while HTTPS/TLS keeps it encrypted.
